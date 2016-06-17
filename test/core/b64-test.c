@@ -38,7 +38,7 @@ bool_t b64Test()
 		b64IsValid("Ab=7=="))
 		return FALSE;
 	// кодировать / декодировать
-	for (count = 0; count <= 255; ++count)
+	for (count = 0; count < 256; ++count)
 	{
 		size_t t;
 		b64From(b64, beltH(), count);
