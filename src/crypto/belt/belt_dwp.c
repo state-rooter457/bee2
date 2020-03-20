@@ -5,7 +5,7 @@
 \project bee2 [cryptographic library]
 \author (C) Sergey Agievich [agievich@{bsu.by|gmail.com}]
 \created 2012.12.18
-\version 2019.06.26
+\version 2020.03.20
 \license This program is released under the GNU General Public License 
 version 3. See Copyright Notices in bee2/info.h.
 *******************************************************************************
@@ -16,7 +16,6 @@ version 3. See Copyright Notices in bee2/info.h.
 #include "bee2/core/mem.h"
 #include "bee2/core/util.h"
 #include "bee2/crypto/belt.h"
-#include "bee2/math/pp.h"
 #include "bee2/math/ww.h"
 #include "belt_lcl.h"
 
@@ -26,34 +25,16 @@ version 3. See Copyright Notices in bee2/info.h.
 *******************************************************************************
 */
 
-static void beltPolyMul(word c[], const word a[], const word b[], void* stack)
-{
-	const size_t n = W_OF_B(128);
-	word* prod = (word*)stack;
-	stack = prod + 2 * n;
-	// умножить
-	ppMul(prod, a, n, b, n, stack);
-	// привести по модулю
-	ppRedBelt(prod);
-	wwCopy(c, prod, n);
-}
-
-static size_t beltPolyMul_deep()
-{
-	const size_t n = W_OF_B(128);
-	return O_OF_W(2 * n) + ppMul_deep(n, n);
-}
-
 typedef struct
 {
-	belt_ctr_st ctr[1];			/*< состояние функций CTR */
-	word r[W_OF_B(128)];		/*< переменная r */
-	word s[W_OF_B(128)];		/*< переменная s (имитовставка) */
-	word len[W_OF_B(128)];		/*< обработано открытых||критических данных */
-	octet block[16];			/*< блок данных */
-	size_t filled;				/*< накоплено октетов в блоке */
-	octet mac[8];				/*< имитовставка для StepV */
-	octet stack[];				/*< стек умножения */
+	belt_ctr_st ctr[1];		/*< состояние функций CTR */
+	word r[W_OF_B(128)];	/*< переменная r */
+	word t[W_OF_B(128)];	/*< переменная t */
+	word len[W_OF_B(128)];	/*< обработано открытых || критических данных */
+	octet block[16];		/*< блок данных */
+	size_t filled;			/*< накоплено октетов в блоке */
+	octet mac[8];			/*< имитовставка для StepV */
+	octet stack[];			/*< стек умножения */
 } belt_dwp_st;
 
 size_t beltDWP_keep()
@@ -75,7 +56,7 @@ void beltDWPStart(void* state, const octet key[], size_t len,
 	beltBlockRevU32(s->r);
 	beltBlockRevW(s->r);
 #endif
-	wwFrom(s->s, beltH(), 16);
+	wwFrom(s->t, beltH(), 16);
 	// обнулить счетчики
 	memSetZero(s->len, sizeof(s->len));
 	s->filled = 0;
@@ -109,8 +90,8 @@ void beltDWPStepI(const void* buf, size_t count, void* state)
 #if (OCTET_ORDER == BIG_ENDIAN)
 		beltBlockRevW(s->block);
 #endif
-		beltBlockXor2(s->s, s->block);
-		beltPolyMul(s->s, s->s, s->r, s->stack);
+		beltBlockXor2(s->t, s->block);
+		beltPolyMul(s->t, s->t, s->r, s->stack);
 		s->filled = 0;
 	}
 	// цикл по полным блокам
@@ -120,8 +101,8 @@ void beltDWPStepI(const void* buf, size_t count, void* state)
 #if (OCTET_ORDER == BIG_ENDIAN)
 		beltBlockRevW(s->block);
 #endif
-		beltBlockXor2(s->s, s->block);
-		beltPolyMul(s->s, s->s, s->r, s->stack);
+		beltBlockXor2(s->t, s->block);
+		beltPolyMul(s->t, s->t, s->r, s->stack);
 		buf = (const octet*)buf + 16;
 		count -= 16;
 	}
@@ -142,8 +123,8 @@ void beltDWPStepA(const void* buf, size_t count, void* state)
 #if (OCTET_ORDER == BIG_ENDIAN)
 		beltBlockRevW(s->block);
 #endif
-		beltBlockXor2(s->s, s->block);
-		beltPolyMul(s->s, s->s, s->r, s->stack);
+		beltBlockXor2(s->t, s->block);
+		beltPolyMul(s->t, s->t, s->r, s->stack);
 		s->filled = 0;
 	}
 	// обновить длину
@@ -163,8 +144,8 @@ void beltDWPStepA(const void* buf, size_t count, void* state)
 #if (OCTET_ORDER == BIG_ENDIAN)
 		beltBlockRevW(s->block);
 #endif
-		beltBlockXor2(s->s, s->block);
-		beltPolyMul(s->s, s->s, s->r, s->stack);
+		beltBlockXor2(s->t, s->block);
+		beltPolyMul(s->t, s->t, s->r, s->stack);
 		s->filled = 0;
 	}
 	// цикл по полным блокам
@@ -174,8 +155,8 @@ void beltDWPStepA(const void* buf, size_t count, void* state)
 #if (OCTET_ORDER == BIG_ENDIAN)
 		beltBlockRevW(s->block);
 #endif
-		beltBlockXor2(s->s, s->block);
-		beltPolyMul(s->s, s->s, s->r, s->stack);
+		beltBlockXor2(s->t, s->block);
+		beltPolyMul(s->t, s->t, s->r, s->stack);
 		buf = (const octet*)buf + 16;
 		count -= 16;
 	}
@@ -200,18 +181,18 @@ static void beltDWPStepG_internal(void* state)
 #if (OCTET_ORDER == BIG_ENDIAN)
 		beltBlockRevW(s->block);
 #endif
-		beltBlockXor2(s->s, s->block);
-		beltPolyMul(s->s, s->s, s->r, s->stack);
+		beltBlockXor2(s->t, s->block);
+		beltPolyMul(s->t, s->t, s->r, s->stack);
 		s->filled = 0;
 	}
 	// обработать блок длины
-	beltBlockXor2(s->s, s->len);
-	beltPolyMul(s->s, s->s, s->r, s->stack);
+	beltBlockXor2(s->t, s->len);
+	beltPolyMul(s->t, s->t, s->r, s->stack);
 #if (OCTET_ORDER == BIG_ENDIAN && B_PER_W != 32)
 	beltBlockRevW(s->s);
 	beltBlockRevU32(s->s);
 #endif
-	beltBlockEncr2((u32*)s->s, s->ctr->key);
+	beltBlockEncr2((u32*)s->t, s->ctr->key);
 }
 
 void beltDWPStepG(octet mac[8], void* state)
@@ -219,7 +200,7 @@ void beltDWPStepG(octet mac[8], void* state)
 	belt_dwp_st* s = (belt_dwp_st*)state;
 	ASSERT(memIsValid(mac, 8));
 	beltDWPStepG_internal(state);
-	u32To(mac, 8, (u32*)s->s);
+	u32To(mac, 8, (u32*)s->t);
 }
 
 bool_t beltDWPStepV(const octet mac[8], void* state)
@@ -228,10 +209,10 @@ bool_t beltDWPStepV(const octet mac[8], void* state)
 	ASSERT(memIsValid(mac, 8));
 	beltDWPStepG_internal(state);
 #if (OCTET_ORDER == BIG_ENDIAN)
-	s->s[0] = u32Rev(s->s[0]);
-	s->s[1] = u32Rev(s->s[1]);
+	s->t[0] = u32Rev(s->t[0]);
+	s->t[1] = u32Rev(s->t[1]);
 #endif
-	return memEq(mac, s->s, 8);
+	return memEq(mac, s->t, 8);
 }
 
 err_t beltDWPWrap(void* dest, octet mac[8], const void* src1, size_t count1,
@@ -297,4 +278,3 @@ err_t beltDWPUnwrap(void* dest, const void* src1, size_t count1,
 	blobClose(state);
 	return ERR_OK;
 }
-
