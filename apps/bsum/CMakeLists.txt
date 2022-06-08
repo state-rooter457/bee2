@@ -1,5 +1,5 @@
 if(MSVC)
-  # disable the security warnings for fopen()
+  # disable security warnings for fopen()
   add_definitions(/D _CRT_SECURE_NO_WARNINGS)
 endif()
 
